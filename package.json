@@ -1,6 +1,6 @@
 {
   "name": "baidu-comate-bridge",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Magpie / OpenCode provider plugin for Baidu Comate (文心快码): one-click official device auth, dynamic model catalog with context & ratio, session reuse, XML/MCP tool bridge, image input, quota card, and standalone OpenAI proxy",
   "type": "module",
   "main": "./index.mjs",

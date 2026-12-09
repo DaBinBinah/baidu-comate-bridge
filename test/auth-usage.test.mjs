@@ -145,3 +145,12 @@ test("formatUsageData and createUsageReader cache and degrade gracefully", async
   assert.ok(third.error)
   assert.equal(calls, 2)
 })
+
+test("readLocalComateLicense supports baidu.comate.license from Comate.app", () => {
+  const dir = mkdtempSync(join(tmpdir(), "comate-app-test-"))
+  const cfgPath = join(dir, "settings.json")
+  writeFileSync(cfgPath, JSON.stringify({ "baidu.comate.license": "11111111-2222-3333-4444-555555555555" }), "utf8")
+  const found = readLocalComateLicense({ env: { COMATE_SETTINGS_PATH: cfgPath }, home: dir })
+  assert.equal(found?.license, "11111111-2222-3333-4444-555555555555")
+  assert.equal(found?.source, cfgPath)
+})

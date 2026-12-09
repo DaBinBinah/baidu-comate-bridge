@@ -281,6 +281,7 @@ export function readLocalComateLicense({ platform = process.platform, env = proc
     try {
       const parsed = JSON.parse(stripJsonc(readFileSync(filePath, "utf8")))
       const lic =
+        parsed?.["baidu.comate.license"] ??
         parsed?.["Comate.license"] ??
         parsed?.["comate.license"] ??
         parsed?.license ??
