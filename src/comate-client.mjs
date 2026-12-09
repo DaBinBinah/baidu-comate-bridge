@@ -316,7 +316,11 @@ export function createClient({ license, options = {}, fetchImpl } = {}) {
           const type = ev?.content?.type
           const detail = ev?.content?.detail
           if (type === "EXCEPTION") {
-            throw new ComateError(`Comate 执行异常: ${redact(detail?.exceptionMsg ?? "", lic)}`, { status: 502 })
+            const rawMsg = redact(detail?.exceptionMsg ?? "", lic)
+            if (/model\.unavailable/i.test(rawMsg)) {
+              throw new ComateError(`Comate 服务端当前该模型不可用（${rawMsg}）`, { status: 503, kind: "unavailable" })
+            }
+            throw new ComateError(`Comate 执行异常: ${rawMsg}`, { status: 502 })
           }
           if (type === "QUOTA_EXCEED" || type === "DOWNGRADE") {
             throw new ComateError(`Comate 额度不足: ${redact(JSON.stringify(detail ?? {}), lic)}`, {

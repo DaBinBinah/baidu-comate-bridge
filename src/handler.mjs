@@ -365,6 +365,26 @@ export async function handleChatCompletions({
   const completionId = `chatcmpl-${randomUUID().replace(/-/g, "").slice(0, 24)}`
 
   if (body.stream) {
+    const iter = runTurn({
+      client,
+      body,
+      modelInfo,
+      effortHeader,
+      signal,
+      sessions,
+      license,
+      toolMode,
+    })[Symbol.asyncIterator]()
+
+    // Await first event before opening HTTP 200 SSE stream so immediate upstream errors
+    // (401/429/503 model.unavailable) return proper HTTP status codes for Magpie fallback.
+    let firstResult
+    try {
+      firstResult = await iter.next()
+    } catch (err) {
+      return errorResponse(err?.status || 502, redact(err?.message || String(err), license), errorType(err))
+    }
+
     const encoder = new TextEncoder()
     const stream = new ReadableStream({
       async start(controller) {
@@ -373,39 +393,38 @@ export async function handleChatCompletions({
             controller.enqueue(encoder.encode(str))
           } catch {}
         }
+        let toolIndex = 0
+        let usage
+        const emitEvent = (ev) => {
+          if (ev.type === "reasoning") {
+            push(sseLine(completionId, model, { reasoning_content: ev.text }))
+          } else if (ev.type === "text") {
+            push(sseLine(completionId, model, { content: ev.text }))
+          } else if (ev.type === "tool_call") {
+            push(
+              sseLine(completionId, model, {
+                tool_calls: [
+                  {
+                    index: toolIndex++,
+                    id: ev.id,
+                    type: "function",
+                    function: { name: ev.name, arguments: ev.arguments },
+                  },
+                ],
+              }),
+            )
+          } else if (ev.type === "usage") {
+            usage = toOpenAiUsage(ev.usage)
+          }
+        }
         try {
           push(sseLine(completionId, model, { role: "assistant" }))
-          let toolIndex = 0
-          let usage
-          for await (const ev of runTurn({
-            client,
-            body,
-            modelInfo,
-            effortHeader,
-            signal,
-            sessions,
-            license,
-            toolMode,
-          })) {
-            if (ev.type === "reasoning") {
-              push(sseLine(completionId, model, { reasoning_content: ev.text }))
-            } else if (ev.type === "text") {
-              push(sseLine(completionId, model, { content: ev.text }))
-            } else if (ev.type === "tool_call") {
-              push(
-                sseLine(completionId, model, {
-                  tool_calls: [
-                    {
-                      index: toolIndex++,
-                      id: ev.id,
-                      type: "function",
-                      function: { name: ev.name, arguments: ev.arguments },
-                    },
-                  ],
-                }),
-              )
-            } else if (ev.type === "usage") {
-              usage = toOpenAiUsage(ev.usage)
+          if (!firstResult.done) {
+            emitEvent(firstResult.value)
+            for (;;) {
+              const next = await iter.next()
+              if (next.done) break
+              emitEvent(next.value)
             }
           }
           push(sseLine(completionId, model, {}, toolIndex > 0 ? "tool_calls" : "stop", usage))

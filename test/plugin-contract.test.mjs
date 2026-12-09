@@ -137,6 +137,7 @@ test("provider.models supports Magpie (provider, { auth }) signature", async () 
     { auth: { type: "oauth", license: "lic-real-123" } },
   )
   assert.ok(models["glm-5.3_xyz"])
-  assert.equal(models["glm-5.3_xyz"].name, "GLM-5.3 · 1x")
+  assert.equal(models["glm-5.3_xyz"].name, "GLM-5.3")
+  assert.equal(models["glm-5.3_xyz"].rate, 1)
   assert.equal(models["glm-5.3_xyz"].limit.context, 1_000_000)
 })

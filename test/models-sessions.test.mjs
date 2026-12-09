@@ -24,7 +24,8 @@ test("toMagpieModel preserves context window, ratio, vision, and effort variants
   }
   const model = toMagpieModel(raw)
   assert.equal(model.id, "glm-5.3_abc123")
-  assert.equal(model.name, "GLM-5.3 · 0.5x")
+  assert.equal(model.name, "GLM-5.3")
+  assert.equal(model.ratio, "0.5x")
   assert.equal(model.limit.context, 1_000_000)
   assert.equal(model.attachment, true)
   assert.equal(model.reasoning, true)

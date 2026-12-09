@@ -186,3 +186,34 @@ test("handleChatCompletions uploads inline images and bridges MCP native calls",
   assert.equal(json.choices[0].message.tool_calls[0].function.name, "read_file")
   assert.deepEqual(JSON.parse(json.choices[0].message.tool_calls[0].function.arguments), { path: "README.md" })
 })
+
+test("handleChatCompletions returns HTTP 503 on zulu.service.model.unavailable even when stream=true", async () => {
+  const fakeFetch = async (url) => {
+    const u = String(url)
+    if (u.endsWith("/v2/conversation")) {
+      return new Response(JSON.stringify({ code: 200, data: { id: "c1" } }), {
+        headers: { "content-type": "application/json" },
+      })
+    }
+    if (u.endsWith("/v2/task")) {
+      return new Response(JSON.stringify({ code: 200, data: { taskId: "t1" } }), {
+        headers: { "content-type": "application/json" },
+      })
+    }
+    if (u.endsWith("/v2/execute")) {
+      return sseStream([
+        { content: { type: "EXCEPTION", detail: { exceptionMsg: "zulu.service.model.unavailable" } } },
+      ])
+    }
+    throw new Error(`Unexpected url: ${u}`)
+  }
+
+  const res = await handleChatCompletions({
+    body: { model: "kimi-k2.6-oneapi", stream: true, messages: [{ role: "user", content: "hi" }] },
+    license: "lic-1234",
+    fetchImpl: fakeFetch,
+  })
+  assert.equal(res.status, 503)
+  const json = await res.json()
+  assert.match(json.error.message, /model\.unavailable/)
+})

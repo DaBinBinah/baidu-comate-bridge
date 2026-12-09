@@ -102,7 +102,6 @@ export function thinkingFor(body, modelInfo, effortHeader) {
 export function toMagpieModel(rawModel, { baseUrl } = {}) {
   const p = profileOf(rawModel)
   if (!p.id) return undefined
-  const label = p.ratioText ? `${p.name} · ${p.ratioText}` : p.name
   const efforts = effortsOf(p)
   const variants = efforts.length
     ? Object.fromEntries(efforts.map((e) => [e, { reasoningEffort: e }]))
@@ -110,7 +109,7 @@ export function toMagpieModel(rawModel, { baseUrl } = {}) {
 
   return {
     id: p.id,
-    name: label,
+    name: p.name,
     attachment: p.image,
     reasoning: p.thinking,
     tool_call: true,
