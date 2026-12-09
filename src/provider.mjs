@@ -125,17 +125,45 @@ export function createComateProviderHooks(input = {}, options = {}) {
 
     provider: {
       id: providerId,
-      async models(getAuth) {
-        if (typeof getAuth !== "function") return {}
+      async models(providerOrGetAuth, ctx = {}) {
+        const fallback =
+          providerOrGetAuth && typeof providerOrGetAuth === "object" && providerOrGetAuth.models
+            ? providerOrGetAuth.models
+            : {}
         let auth
         try {
-          auth = await getAuth()
+          if (typeof providerOrGetAuth === "function") {
+            auth = await providerOrGetAuth()
+          } else if (typeof ctx?.getAuth === "function") {
+            auth = await ctx.getAuth()
+          } else if (typeof ctx?.auth === "function") {
+            auth = await ctx.auth()
+          } else if (ctx?.auth && typeof ctx.auth === "object") {
+            auth = ctx.auth
+          }
         } catch {
-          return {}
+          return fallback
         }
-        const license = await resolveLicense(auth).catch(() => "")
-        if (!license) return {}
-        const rawList = await listRawModels(license).catch(() => [])
+        if (!auth) return fallback
+
+        const license = await resolveLicense(auth, ctx?.signal).catch(() => "")
+        if (!license) return fallback
+
+        let rawList
+        try {
+          const client = createClient({ license, options: { ...options, host }, fetchImpl })
+          rawList = await client.listModels(ctx?.signal)
+          modelCache.set(license, { at: Date.now(), list: rawList })
+        } catch (err) {
+          if (err?.kind === "auth" || err?.status === 401) {
+            throw Object.assign(new Error(redact(err?.message || "Comate 拒绝了 License", license)), {
+              signIn: "expired",
+            })
+          }
+          return fallback
+        }
+        if (!rawList.length) return fallback
+
         const entries = {}
         for (const raw of rawList) {
           const mapped = toMagpieModel(raw, { baseUrl: VIRTUAL_BASE_URL })

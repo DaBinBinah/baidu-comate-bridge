@@ -108,3 +108,35 @@ test("magpie options are read dynamically per request", async () => {
   assert.equal(res2.status, 200)
   assert.equal(capturedBodies[1].hasMcp, true)
 })
+
+test("provider.models supports Magpie (provider, { auth }) signature", async () => {
+  const { BaiduComateBridgePlugin } = await import("../index.mjs")
+  const fakeFetch = async (url) => {
+    assert.match(String(url), /\/api\/v2\/api\/models\/available/)
+    return new Response(
+      JSON.stringify({
+        status: "OK",
+        data: [
+          {
+            modelId: "glm-5.3_xyz",
+            displayName: "GLM-5.3",
+            maxContextWindow: 1000,
+            ratio: "1x",
+            supportThinking: true,
+            supportImage: false,
+          },
+        ],
+      }),
+      { headers: { "content-type": "application/json" } },
+    )
+  }
+
+  const hooks = await BaiduComateBridgePlugin({}, { fetchImpl: fakeFetch })
+  const models = await hooks.provider.models(
+    { id: "comate", models: {} },
+    { auth: { type: "oauth", license: "lic-real-123" } },
+  )
+  assert.ok(models["glm-5.3_xyz"])
+  assert.equal(models["glm-5.3_xyz"].name, "GLM-5.3 · 1x")
+  assert.equal(models["glm-5.3_xyz"].limit.context, 1_000_000)
+})
