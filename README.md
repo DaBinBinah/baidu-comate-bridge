@@ -1,51 +1,48 @@
 # baidu-comate-bridge
 
-百度文心快码（Baidu Comate）的 **Magpie / OpenCode** Provider 插件与独立 OpenAI 兼容代理。
+把百度文心快码（Baidu Comate）接入 **Magpie / OpenCode** 的插件，也自带一个独立的本地 OpenAI 兼容代理。
 
-> 仅供个人自用自己的文心快码账号。本插件通过 Comate 私有 SaaS 协议直连后端（非公开官方 API），账号风险自负。
+> **为什么推荐用 Baidu Comate？**
+> 25,000 积分/月大概有 10 亿 Token，与百度搭子 Pro 共用；DuMate 反代速度不稳定，建议用 Baidu Comate，速度稳定，而且模型满血。
+>
+> *说明：本插件通过 Comate 私有接口直连后端，非官方出品，仅供个人自用自己的账号，风险自负。*
 
-## 功能特性
+## 能干什么
 
-- **4 路登录**：
-  1. **官网一键设备授权（推荐）**：打开 Comate 登录页点一下确认，自动获取 License，无需抓包或复制 Cookie。
-  2. **自动复用本机凭据**：读取本机 Comate IDE/CLI、Magpie 已登录百度账号或百度搭子桌面端登录态。
-  3. **手动粘贴 License**：从 [个人中心](https://comate.baidu.com/zh/user) 复制 License UUID。
-  4. **粘贴百度 Cookie**：同时解锁 Comate 积分卡片（席位 / 增购 / 赠送 / 独立积分包）。
-- **动态模型目录**：直连 `GET /api/v2/api/models/available`，自动透传官方上下文长度（`maxContextWindow`）、消耗倍率（`ratio`）、视觉与推理能力。
-- **多轮会话哈希复用**：同一对话后续轮次沿用 Comate 服务端会话，仅发送增量消息与工具结果（可在插件选项中动态开关）。
-- **双模式工具桥接**：默认 XML 协议流式拆分，支持在 Magpie 选项中切换实验性虚拟 MCP 服务器（`use_mcp_tool`），并支持常见工具名别名映射。
-- **图片输入**：支持 OpenAI `image_url` / `input_image` 与 Anthropic `image` base64 内联图片自动上传。
-- **独立 HTTP 代理**：附带 `bin/baidu-comate-api.mjs`，无 Magpie 时也可直接启动本地 OpenAI `/v1` 代理。
-- **零运行时依赖**：纯 ESM，同时兼容 Node.js ≥ 18 与 Bun（Magpie 宿主运行时）。
+- **登录超省事（4 种方式任选）**：
+  1. **官网一键授权（最推荐）**：点登录会打开 Comate 网页，点一下确认就自动拿到 License，不用抓包也不用折腾 Cookie。
+  2. **自动读取本机登录**：电脑上装了 Comate 客户端、VS Code 插件，或者 Magpie 里已经登过百度账号，直接一键复用。
+  3. **手动贴 License**：去 [个人中心](https://comate.baidu.com/zh/user) 复制 License 贴进来就行。
+  4. **贴百度 Cookie（可选）**：顺便解锁积分余额卡片，随时看剩余积分。
+- **自动拉最新模型**：每次自动从官方拉你账号能用的模型（DeepSeek V4、Kimi K3、GLM-5、ERNIE 5.5、MiniMax M3 等），上下文长度和积分倍率自动同步。
+- **该有的能力都有**：流式输出、深度思考、看图、调工具（支持 XML 和虚拟 MCP 两种模式）、多轮对话自动续接（省流量也更快）。
+- **也能脱离 Magpie 单独用**：自带本地 OpenAI 接口代理，想接别的客户端直接起一个就能用。
+- **零依赖**：纯 ESM 写法，装上就能跑，支持 Bun 和 Node.js ≥ 18。
 
-## 安装与使用
+## 怎么安装
 
-### 在 Magpie 中安装
+### 在 Magpie 里用
 
 ```bash
-# 从 GitHub 安装
 magpie plugin add github:DaBinBinah/baidu-comate-bridge
-
-# 或从本地目录加载联调
-magpie plugin add /path/to/baidu-comate-bridge
 ```
 
-安装后在 Magpie 供应商页面选择 **文心快码 Comate**，推荐使用「文心快码官网一键设备授权」登录。
+装好后在 Magpie 供应商里选 **文心快码 Comate**，点「官网一键设备授权」登一下就能开始用。
 
-### 独立 OpenAI 本地代理
+### 单独起本地 OpenAI 代理
 
 ```bash
-COMATE_LICENSE=<your-license> PORT=8181 node bin/baidu-comate-api.mjs
-# 请求地址：http://127.0.0.1:8181/v1
+COMATE_LICENSE=<你的License> PORT=8181 node bin/baidu-comate-api.mjs
+# 接口地址：http://127.0.0.1:8181/v1
 ```
 
-## 开发与测试
+如果本机已经登录过 Comate 客户端，不传 `COMATE_LICENSE` 也能自动读取。
+
+## 本地测试
 
 ```bash
 npm run check
 npm test
-# 若已安装 Bun
-npm run test:bun
 ```
 
 ---
@@ -54,10 +51,11 @@ npm run test:bun
 
 Unofficial Magpie / OpenCode provider plugin and standalone OpenAI-compatible proxy for **Baidu Comate (文心快码)**.
 
-- **Zero runtime dependencies**, pure ESM, compatible with Node.js ≥ 18 and Bun.
-- **4 sign-in methods**: official one-click device authorization (no cookie capture), automatic local credential reuse, manual License paste, and browser Cookie paste (unlocks points quota card).
-- **Capabilities**: live model discovery (with context window and credit ratio), hash-based multi-turn session reuse, XML & virtual MCP tool bridging, inline image uploads, and standalone `baidu-comate-api` OpenAI proxy.
-- **Disclaimer**: Uses Comate's private SaaS protocol for personal use only; use at your own account risk.
+- **Why Comate**: 25,000 points/month (~1B tokens, shared with Baidu DuMate Pro) with stable speed and full-strength models.
+- **Zero runtime dependencies** (pure ESM, Bun & Node.js ≥ 18).
+- **4 sign-in options**: official one-click device authorization, local Comate.app / Magpie credential reuse, manual License paste, and optional Baidu Cookie paste (for the points balance card).
+- **Capabilities**: live model catalog (with context window and point multiplier), multi-turn session reuse, XML / virtual MCP tool calling, inline image input, and a standalone `baidu-comate-api` OpenAI proxy.
+- **Disclaimer**: Uses Comate's private SaaS endpoints for personal use only; account risk is your own.
 
 ## License
 
