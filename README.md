@@ -57,6 +57,15 @@ Unofficial Magpie / OpenCode provider plugin and standalone OpenAI-compatible pr
 - **Capabilities**: live model catalog (with context window and point multiplier), multi-turn session reuse, XML / virtual MCP tool calling, inline image input, and a standalone `baidu-comate-api` OpenAI proxy.
 - **Disclaimer**: Uses Comate's private SaaS endpoints for personal use only; account risk is your own.
 
+## Author
+
+Made with ❤️ by **DaBin**. Questions, bug reports and ideas are all welcome — say hi anytime, or [open an issue](https://github.com/DaBinBinah/baidu-comate-bridge/issues).
+
+- GitHub: [@DaBinBinah](https://github.com/DaBinBinah)
+- X (Twitter): [@yedabinbinah](https://x.com/yedabinbinah)
+
+作者 **DaBin**，欢迎在 GitHub 或 X（推特）上找我反馈问题、交流想法，我会持续更新。也可以直接[提 issue](https://github.com/DaBinBinah/baidu-comate-bridge/issues)。
+
 ## License
 
 MIT
