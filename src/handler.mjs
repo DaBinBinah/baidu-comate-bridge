@@ -60,7 +60,7 @@ function toOpenAiUsage(usage) {
 async function resolveAutoFree(client, signal) {
   const autoModel = await client.checkAutoModel(signal)
   if (autoModel) return autoModel
-  throw new ComateError("Auto-Free 暂未开放：Comate 只在账号积分用完后才提供这个免费模型，请先用其他模型", {
+  throw new ComateError("Auto-Free 现在用不了：要么积分还没用完（用完后官方才开放），要么本小时的免费额度已用完，请换其他模型或稍后再试", {
     status: 503,
     kind: "unavailable",
   })
@@ -94,6 +94,7 @@ async function* runRounds({
   thinkingEnabled,
   effort,
   signal,
+  usedIds,
   state,
 }) {
   const mcp = toolMode === "mcp" && tools.length > 0
@@ -109,7 +110,7 @@ async function* runRounds({
       hasMcp: mcp,
       ...exec,
     })
-    const splitter = createXmlSplitter({ tools })
+    const splitter = createXmlSplitter({ tools, usedIds })
     const native = createNativeCollector()
     let roundCalls = 0
 
@@ -243,6 +244,7 @@ async function* runTurn({
     thinkingEnabled,
     effort,
     signal,
+    usedIds: new Set(convo.flatMap((m) => (m.tool_calls || []).map((tc) => tc.id).filter(Boolean))),
   }
 
   let hashes
@@ -336,7 +338,7 @@ async function* runTurn({
     activeSession = yield* continuation ? runContinued() : runFresh()
   } catch (err) {
     if (err?.kind !== "quota") throw err
-    if (wantsAutoFree) throw withHint(err, "Auto-Free 的免费限额也用完了，请稍后再试")
+    if (wantsAutoFree) throw withHint(err, "Auto-Free 每小时有免费限额，请稍后再试")
     const autoModel = err.autoModel || (await client.checkAutoModel(signal).catch(() => ""))
     if (!autoModel) throw err
     if (!autoFreeFallback) {

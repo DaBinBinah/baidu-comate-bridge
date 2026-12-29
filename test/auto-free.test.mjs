@@ -12,14 +12,13 @@ const sse = (events) =>
 const answer = (delta) => ({ type: "ANSWER", detail: { delta } })
 const quota = (detail = {}) => ({ type: "QUOTA_EXCEED", detail })
 
-function backend({ autoModel = "", checkFails = false, execute = () => [answer("ok")] } = {}) {
+function backend({ autoModel = "", execute = () => [answer("ok")] } = {}) {
   const log = { checks: 0, conversations: 0, bodies: [] }
   const fetchImpl = async (url, init) => {
     const u = String(url)
     if (u.includes("/models/available")) return json({ status: "OK", data: [{ modelId: "glm", displayName: "GLM", ratio: "1x" }] })
     if (u.includes("/info/autoModelCheck")) {
       log.checks++
-      if (checkFails) throw new Error("network down")
       return json({ status: "OK", data: autoModel ? { autoModel, userActions: null } : null })
     }
     if (u.endsWith("/v2/conversation")) return json({ code: 200, data: { id: `c${++log.conversations}` } })
@@ -43,12 +42,11 @@ const ask = (fetchImpl, body, options, extra) =>
     ...extra,
   })
 
-test("Auto-Free is listed only while the server offers it, and never breaks the list", async () => {
-  const ids = async (cfg) =>
-    (await createClient({ license: "lic-1234", fetchImpl: backend(cfg).fetchImpl }).listModelsWithAutoFree()).map((m) => m.modelId)
-  assert.deepEqual(await ids({ autoModel: "free_1" }), ["glm", "auto-free"])
-  assert.deepEqual(await ids({}), ["glm"])
-  assert.deepEqual(await ids({ checkFails: true }), ["glm"])
+test("Auto-Free is always listed next to the account's models", async () => {
+  const { log, fetchImpl } = backend()
+  const list = await createClient({ license: "lic-1234", fetchImpl }).listModelsWithAutoFree()
+  assert.deepEqual(list.map((m) => m.modelId), ["glm", "auto-free"])
+  assert.equal(log.checks, 0)
 })
 
 test("quotaInfo reads object and string payloads", () => {
@@ -65,11 +63,11 @@ test("choosing auto-free sends the server-issued model id", async () => {
   assert.equal(log.bodies[0].modelKey, "free_1")
 })
 
-test("choosing auto-free before points run out explains why and sends nothing", async () => {
+test("choosing auto-free while the server does not offer it explains why and sends nothing", async () => {
   const { log, fetchImpl } = backend()
   const res = await ask(fetchImpl, { model: "auto-free", stream: true })
   assert.equal(res.status, 503)
-  assert.match((await res.json()).error.message, /积分用完后/)
+  assert.match((await res.json()).error.message, /积分还没用完.*本小时/)
   assert.equal(log.bodies.length, 0)
 })
 
@@ -130,6 +128,38 @@ test("no switch without a free model, after partial output, or when Auto-Free it
   const spent = backend({ autoModel: "free_1", execute: () => [quota({ autoModel: "free_1" })] })
   const res = await ask(spent.fetchImpl, { model: "auto-free" }, { autoFreeFallback: true })
   assert.equal(res.status, 429)
-  assert.match((await res.json()).error.message, /限额也用完/)
+  assert.match((await res.json()).error.message, /每小时有免费限额/)
   assert.equal(spent.log.bodies.length, 1)
+})
+
+const weather = { type: "function", function: { name: "get_weather", parameters: { type: "object", properties: { city: { type: "string" } } } } }
+const xmlCall = (inner) => answer(`<tool_call_call id="call_abc123" name="get_weather">${inner}</tool_call_call>`)
+
+test("nested tool arguments are unwrapped, unless the tool defines that field", async () => {
+  const nested = '<arguments>{"arguments":{"city":"北京"}}</arguments>'
+  const { fetchImpl } = backend({ autoModel: "free_1", execute: () => [xmlCall(nested)] })
+  const args = async (tool) => {
+    const res = await ask(fetchImpl, { model: "auto-free", tools: [tool] })
+    return JSON.parse((await res.json()).choices[0].message.tool_calls[0].function.arguments)
+  }
+  assert.deepEqual(await args(weather), { city: "北京" })
+  const own = { type: "function", function: { name: "get_weather", parameters: { type: "object", properties: { arguments: { type: "object" } } } } }
+  assert.deepEqual(await args(own), { arguments: { city: "北京" } })
+})
+
+test("repeated tool call ids get replaced within a reply and across turns", async () => {
+  const call = xmlCall('<arguments>{"city":"北京"}</arguments>')
+  const { fetchImpl } = backend({ autoModel: "free_1", execute: () => [call, call] })
+  const first = await (await ask(fetchImpl, { model: "auto-free", tools: [weather] })).json()
+  const ids = first.choices[0].message.tool_calls.map((c) => c.id)
+  assert.equal(ids[0], "call_abc123")
+  assert.equal(new Set(ids).size, 2)
+
+  const messages = [
+    { role: "user", content: "hi" },
+    first.choices[0].message,
+    ...ids.map((id) => ({ role: "tool", tool_call_id: id, content: "晴" })),
+  ]
+  const second = await (await ask(fetchImpl, { model: "auto-free", tools: [weather], messages })).json()
+  for (const c of second.choices[0].message.tool_calls) assert.ok(!ids.includes(c.id))
 })

@@ -81,6 +81,22 @@ export function parseArgs(raw) {
   }
 }
 
+/** Light models (Auto-Free) sometimes nest the call as {"arguments":{...}}; peel it unless the tool really has that field. */
+export function unwrapArgs(args, tool) {
+  const keys = args && typeof args === "object" && !Array.isArray(args) ? Object.keys(args) : []
+  if (keys.length !== 1 || keys[0] !== "arguments") return args
+  if (tool?.parameters?.properties?.arguments) return args
+  let inner = args.arguments
+  if (typeof inner === "string") {
+    try {
+      inner = JSON.parse(inner)
+    } catch {
+      return args
+    }
+  }
+  return inner && typeof inner === "object" && !Array.isArray(inner) ? inner : args
+}
+
 export function toolCallXml(id, name, args) {
   const json = typeof args === "string" ? args : JSON.stringify(args ?? {})
   return `<${TOOL_TAG} id="${id}" name="${name}">\n<arguments>\n${json}\n</arguments>\n</${TOOL_TAG}>`
@@ -115,10 +131,10 @@ export function mapNativeCall(nativeCall, tools) {
   const params = nativeCall.params ?? {}
   if (isUseMcpTool(nativeCall.name) && typeof params.tool_name === "string") {
     const tool = resolveToolName(params.tool_name, tools)
-    return tool ? { tool, args: parseArgs(params.arguments) } : undefined
+    return tool ? { tool, args: unwrapArgs(parseArgs(params.arguments), tool) } : undefined
   }
   const tool = resolveToolName(nativeCall.name, tools)
-  return tool ? { tool, args: params } : undefined
+  return tool ? { tool, args: unwrapArgs(params, tool) } : undefined
 }
 
 export function buildSystemReminder(messages, tools, toolChoice, toolMode = "xml") {
@@ -257,7 +273,7 @@ function parseInnerToolBody(inner) {
 /**
  * Streaming XML tool-call splitter safe across arbitrary chunk boundaries.
  */
-export function createXmlSplitter({ tools = [] } = {}) {
+export function createXmlSplitter({ tools = [], usedIds = new Set() } = {}) {
   let buf = ""
   const dropped = []
 
@@ -321,10 +337,13 @@ export function createXmlSplitter({ tools = [] } = {}) {
 
       const resolved = resolveToolName(rawName, tools)
       if (resolved) {
+        // Light models reuse ids such as "call_abc123"; clients need them unique across the conversation.
+        const id = rawId && !usedIds.has(rawId) ? rawId : `call_${randomUUID().replace(/-/g, "").slice(0, 16)}`
+        usedIds.add(id)
         calls.push({
-          id: rawId || `call_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
+          id,
           name: resolved.name,
-          arguments: JSON.stringify(args ?? {}),
+          arguments: JSON.stringify(unwrapArgs(args, resolved) ?? {}),
         })
       } else {
         dropped.push(rawName || tagName)

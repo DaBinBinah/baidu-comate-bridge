@@ -216,7 +216,7 @@ export function createComateProviderHooks(input = {}, options = {}) {
           key: OPTION_KEYS.AUTO_FREE_FALLBACK,
           type: "boolean",
           label: "积分用完自动切到 Auto-Free",
-          description: "积分用完时改用官方免费的 Auto-Free 继续回答（由官方决定用哪个模型，有限额）。默认关闭，只报错提示。",
+          description: "积分用完时改用官方免费的 Auto-Free 继续回答（轻量模型，不支持图片，每小时有限额）。默认关闭，只报错提示。",
           default: false,
         },
       ],

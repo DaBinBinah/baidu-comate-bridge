@@ -191,7 +191,7 @@ export function createClient({ license, options = {}, fetchImpl } = {}) {
       return []
     },
 
-    /** Upstream id of the free Auto model, or "" while the account still has points. */
+    /** Upstream id of the free Auto model, or "" while points remain or the hourly free allowance is used up. */
     async checkAutoModel(signal) {
       const query = new URLSearchParams({
         key: lic,
@@ -206,13 +206,9 @@ export function createClient({ license, options = {}, fetchImpl } = {}) {
       return quotaInfo(unwrap(await readJson(res, "Auto-Free 查询", lic), "Auto-Free 查询", lic)).autoModel
     },
 
-    /** listModels plus Auto-Free whenever the server currently offers it. */
     async listModelsWithAutoFree(signal) {
-      const [list, autoModel] = await Promise.all([
-        this.listModels(signal),
-        this.checkAutoModel(signal).catch(() => ""),
-      ])
-      return list.length && autoModel ? [...list, AUTO_FREE_MODEL] : list
+      const list = await this.listModels(signal)
+      return list.length ? [...list, AUTO_FREE_MODEL] : list
     },
 
     async createConversation(signal) {
