@@ -1,3 +1,12 @@
+// Stable public id for Comate's free quota-downgrade model. The real upstream id is issued by
+// the server only after the account's points run out, so it is resolved on every request.
+export const AUTO_FREE_ID = "auto-free"
+export const AUTO_FREE_MODEL = Object.freeze({
+  modelId: AUTO_FREE_ID,
+  displayName: "Auto-Free",
+  requestType: "COMATE_DEFAULT_MODE",
+})
+
 export const EFFORT_ORDER = ["low", "medium", "high", "max"]
 export const DEFAULT_CONTEXT = 128_000
 export const DEFAULT_OUTPUT = 32_000

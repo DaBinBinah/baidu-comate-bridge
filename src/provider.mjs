@@ -29,6 +29,7 @@ const MODEL_CACHE_TTL_MS = 10 * 60 * 1000
 export const OPTION_KEYS = Object.freeze({
   SESSION_REUSE: "session_reuse",
   MCP_TOOL_MODE: "mcp_tool_mode",
+  AUTO_FREE_FALLBACK: "auto_free_fallback",
 })
 
 function requestUrl(input) {
@@ -88,6 +89,12 @@ export function createComateProviderHooks(input = {}, options = {}) {
     return options.toolMode === "mcp" ? "mcp" : "xml"
   }
 
+  const isAutoFreeFallbackEnabled = () => {
+    const uiVal = input?.magpie?.option?.(providerId, OPTION_KEYS.AUTO_FREE_FALLBACK)
+    if (typeof uiVal === "boolean") return uiVal
+    return options.autoFreeFallback === true
+  }
+
   const resolveLicense = async (auth, signal) => {
     const direct = extractLicenseFromAuth(auth)
     if (direct) return direct
@@ -102,7 +109,7 @@ export function createComateProviderHooks(input = {}, options = {}) {
     const hit = modelCache.get(license)
     if (hit && Date.now() - hit.at < MODEL_CACHE_TTL_MS) return hit.list
     const client = createClient({ license, options: { ...options, host }, fetchImpl })
-    const list = await client.listModels(signal)
+    const list = await client.listModelsWithAutoFree(signal)
     modelCache.set(license, { at: Date.now(), list })
     return list
   }
@@ -152,7 +159,7 @@ export function createComateProviderHooks(input = {}, options = {}) {
         let rawList
         try {
           const client = createClient({ license, options: { ...options, host }, fetchImpl })
-          rawList = await client.listModels(ctx?.signal)
+          rawList = await client.listModelsWithAutoFree(ctx?.signal)
           modelCache.set(license, { at: Date.now(), list: rawList })
         } catch (err) {
           if (err?.kind === "auth" || err?.status === 401) {
@@ -203,6 +210,13 @@ export function createComateProviderHooks(input = {}, options = {}) {
           type: "boolean",
           label: "实验性 MCP 工具桥接",
           description: "开启后将客户端工具暴露为虚拟 MCP 服务器（默认关闭，使用 XML 桥接）。",
+          default: false,
+        },
+        {
+          key: OPTION_KEYS.AUTO_FREE_FALLBACK,
+          type: "boolean",
+          label: "积分用完自动切到 Auto-Free",
+          description: "积分用完时改用官方免费的 Auto-Free 继续回答（由官方决定用哪个模型，有限额）。默认关闭，只报错提示。",
           default: false,
         },
       ],
@@ -264,6 +278,7 @@ export function createComateProviderHooks(input = {}, options = {}) {
               ...options,
               host,
               toolMode: resolveToolMode(),
+              autoFreeFallback: isAutoFreeFallbackEnabled(),
             },
             signal: init?.signal,
             sessions: isSessionReuseEnabled() ? sessions : undefined,

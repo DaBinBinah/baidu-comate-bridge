@@ -42,6 +42,7 @@ export function createProxyServer({
   host = DEFAULT_HOST,
   toolMode = "xml",
   sessionReuse = true,
+  autoFreeFallback = false,
   fetchImpl,
 } = {}) {
   const sessions = sessionReuse ? createSessionStore() : undefined
@@ -52,7 +53,7 @@ export function createProxyServer({
       return modelCache.list
     }
     const client = createClient({ license, options: { host }, fetchImpl })
-    const list = await client.listModels(signal)
+    const list = await client.listModelsWithAutoFree(signal)
     modelCache.at = Date.now()
     modelCache.list = list
     return list
@@ -110,7 +111,7 @@ export function createProxyServer({
       const webRes = await handleChatCompletions({
         body,
         license,
-        options: { host, toolMode },
+        options: { host, toolMode, autoFreeFallback },
         signal: ctrl.signal,
         sessions,
         effortHeader: req.headers["x-magpie-effort"],
@@ -145,6 +146,7 @@ if (isMain) {
     host: process.env.COMATE_HOST || DEFAULT_HOST,
     toolMode: process.env.COMATE_TOOL_MODE === "mcp" ? "mcp" : "xml",
     sessionReuse: process.env.COMATE_SESSION_REUSE !== "false",
+    autoFreeFallback: process.env.COMATE_AUTO_FREE === "true",
   })
   server.listen(port, bindHost, () => {
     console.log(`baidu-comate-bridge OpenAI proxy listening on http://${bindHost}:${port}/v1`)

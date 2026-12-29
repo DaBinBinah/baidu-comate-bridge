@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto"
+import { AUTO_FREE_MODEL } from "./models.mjs"
 
 export const DEFAULT_HOST = "https://comate.baidu.com"
+const AUTO_MODEL_CHECK_TIMEOUT_MS = 8_000
 const AUTOWORK = "/api/aidevops/autocomate/rest/autowork"
 
 export const DEFAULTS = Object.freeze({
@@ -15,12 +17,13 @@ export const DEFAULTS = Object.freeze({
 })
 
 export class ComateError extends Error {
-  constructor(message, { status = 502, code, kind = "upstream" } = {}) {
+  constructor(message, { status = 502, code, kind = "upstream", autoModel } = {}) {
     super(message)
     this.name = "ComateError"
     this.status = status
     this.code = code
     this.kind = kind
+    if (autoModel) this.autoModel = autoModel
   }
 }
 
@@ -71,6 +74,26 @@ export function clientInfo(license, cfg) {
   }
 }
 
+function parseMaybeJson(value) {
+  if (typeof value !== "string") return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return undefined
+  }
+}
+
+/** Reads { autoModel, userActions } from a quota payload: the free model id (if any) and the official notice. */
+export function quotaInfo(raw) {
+  const data = parseMaybeJson(raw)
+  const actions = parseMaybeJson(data?.userActions)
+  const notice = actions?.cards?.[0]?.message || actions?.headerMessage
+  return {
+    autoModel: typeof data?.autoModel === "string" ? data.autoModel.trim() : "",
+    notice: typeof notice === "string" ? notice.trim() : "",
+  }
+}
+
 function unwrap(json, what, license) {
   const code = json?.code
   const msg = redact(json?.message || "", license)
@@ -86,6 +109,7 @@ function unwrap(json, what, license) {
       status: 429,
       code,
       kind: "quota",
+      autoModel: quotaInfo(json?.data).autoModel,
     })
   }
   if (typeof code === "number" && (code < 200 || code >= 300)) {
@@ -165,6 +189,30 @@ export function createClient({ license, options = {}, fetchImpl } = {}) {
       if (Array.isArray(data?.models)) return data.models
       if (typeof json?.code === "number") unwrap(json, "模型列表", lic)
       return []
+    },
+
+    /** Upstream id of the free Auto model, or "" while the account still has points. */
+    async checkAutoModel(signal) {
+      const query = new URLSearchParams({
+        key: lic,
+        pluginVersion: cfg.pluginVersion,
+        ideName: cfg.ide,
+      })
+      const timeout = AbortSignal.timeout(AUTO_MODEL_CHECK_TIMEOUT_MS)
+      const res = await f(`${cfg.host}/api/v2/api/models/info/autoModelCheck?${query}`, {
+        headers: userHeaders(lic, cfg),
+        signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout,
+      })
+      return quotaInfo(unwrap(await readJson(res, "Auto-Free 查询", lic), "Auto-Free 查询", lic)).autoModel
+    },
+
+    /** listModels plus Auto-Free whenever the server currently offers it. */
+    async listModelsWithAutoFree(signal) {
+      const [list, autoModel] = await Promise.all([
+        this.listModels(signal),
+        this.checkAutoModel(signal).catch(() => ""),
+      ])
+      return list.length && autoModel ? [...list, AUTO_FREE_MODEL] : list
     },
 
     async createConversation(signal) {
@@ -323,9 +371,11 @@ export function createClient({ license, options = {}, fetchImpl } = {}) {
             throw new ComateError(`Comate 执行异常: ${rawMsg}`, { status: 502 })
           }
           if (type === "QUOTA_EXCEED" || type === "DOWNGRADE") {
-            throw new ComateError(`Comate 额度不足: ${redact(JSON.stringify(detail ?? {}), lic)}`, {
+            const { autoModel, notice } = quotaInfo(detail)
+            throw new ComateError(`Comate 额度不足: ${redact(notice || JSON.stringify(detail ?? {}), lic)}`, {
               status: 429,
               kind: "quota",
+              autoModel,
             })
           }
           if (type === "NEED_RETRY_EXCEPTION") {

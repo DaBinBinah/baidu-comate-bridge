@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { createClient, redact } from "./comate-client.mjs"
-import { thinkingFor } from "./models.mjs"
+import { ComateError, createClient, redact } from "./comate-client.mjs"
+import { AUTO_FREE_ID, thinkingFor } from "./models.mjs"
 import { collectImages, maskImages } from "./images.mjs"
 import {
   MCP_SERVER,
@@ -55,6 +55,19 @@ function toOpenAiUsage(usage) {
     total_tokens: prompt + completion,
     ...(cached > 0 ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
   }
+}
+
+async function resolveAutoFree(client, signal) {
+  const autoModel = await client.checkAutoModel(signal)
+  if (autoModel) return autoModel
+  throw new ComateError("Auto-Free 暂未开放：Comate 只在账号积分用完后才提供这个免费模型，请先用其他模型", {
+    status: 503,
+    kind: "unavailable",
+  })
+}
+
+function withHint(err, hint) {
+  return new ComateError(`${err.message}（${hint}）`, { status: err.status, code: err.code, kind: err.kind })
 }
 
 async function uploadImageContexts(client, images, signal) {
@@ -205,7 +218,11 @@ async function* runTurn({
   sessions,
   license,
   toolMode = "xml",
+  autoFreeFallback = false,
+  served,
 }) {
+  const wantsAutoFree = body.model === AUTO_FREE_ID
+  const modelKey = wantsAutoFree ? await resolveAutoFree(client, signal) : body.model
   const tools = body.tool_choice === "none" ? [] : normalizeTools(body.tools)
   const rawMessages = Array.isArray(body.messages) ? body.messages : []
   const images = collectImages(rawMessages)
@@ -222,7 +239,7 @@ async function* runTurn({
   const common = {
     tools,
     toolMode,
-    modelKey: body.model,
+    modelKey,
     thinkingEnabled,
     effort,
     signal,
@@ -239,10 +256,19 @@ async function* runTurn({
   }
 
   const state = { text: "", calls: [], pendingNative: {}, carryResults: [] }
+  let emitted = false
   const track = (ev) => {
+    emitted = true
     if (ev.type === "text") state.text += ev.text
     else if (ev.type === "tool_call") state.calls.push(ev)
     return ev
+  }
+
+  const resetState = () => {
+    state.text = ""
+    state.calls = []
+    state.pendingNative = {}
+    state.carryResults = []
   }
 
   const runFresh = async function* () {
@@ -262,8 +288,7 @@ async function* runTurn({
     return session
   }
 
-  let activeSession
-  if (continuation) {
+  const runContinued = async function* () {
     const callNames = {}
     for (const m of convo) {
       for (const tc of m.tool_calls || []) {
@@ -287,7 +312,6 @@ async function* runTurn({
       contexts,
       isFirstQuery: false,
     }
-    let emitted = false
     try {
       for await (const ev of runRounds({
         client,
@@ -296,20 +320,33 @@ async function* runTurn({
         ...common,
         state,
       })) {
-        emitted = true
         yield track(ev)
       }
-      activeSession = continuation.entry.session
+      return continuation.entry.session
     } catch (err) {
       if (emitted || err?.kind === "auth" || err?.kind === "quota") throw err
       // Stale upstream session before any output: transparently retry on a fresh session
-      state.text = ""
-      state.calls = []
-      state.pendingNative = {}
-      state.carryResults = []
-      activeSession = yield* runFresh()
+      resetState()
+      return yield* runFresh()
     }
-  } else {
+  }
+
+  let activeSession
+  try {
+    activeSession = yield* continuation ? runContinued() : runFresh()
+  } catch (err) {
+    if (err?.kind !== "quota") throw err
+    if (wantsAutoFree) throw withHint(err, "Auto-Free 的免费限额也用完了，请稍后再试")
+    const autoModel = err.autoModel || (await client.checkAutoModel(signal).catch(() => ""))
+    if (!autoModel) throw err
+    if (!autoFreeFallback) {
+      throw withHint(err, "可以改选免费的 Auto-Free 模型，或在插件设置里打开「积分用完自动切到 Auto-Free」")
+    }
+    // Never splice two models into one reply: only switch while nothing has been sent yet.
+    if (emitted) throw err
+    resetState()
+    Object.assign(common, { modelKey: autoModel, thinkingEnabled: undefined, effort: undefined })
+    if (served) served.model = AUTO_FREE_ID
     activeSession = yield* runFresh()
   }
 
@@ -362,6 +399,9 @@ export async function handleChatCompletions({
 
   const modelInfo = typeof getModelInfo === "function" ? await getModelInfo(model).catch(() => undefined) : undefined
   const toolMode = options.toolMode === "mcp" ? "mcp" : "xml"
+  const autoFreeFallback = options.autoFreeFallback === true
+  // Reports the model that really answered, which differs from the request after an Auto-Free switch.
+  const served = { model }
   const completionId = `chatcmpl-${randomUUID().replace(/-/g, "").slice(0, 24)}`
 
   if (body.stream) {
@@ -374,6 +414,8 @@ export async function handleChatCompletions({
       sessions,
       license,
       toolMode,
+      autoFreeFallback,
+      served,
     })[Symbol.asyncIterator]()
 
     // Await first event before opening HTTP 200 SSE stream so immediate upstream errors
@@ -397,12 +439,12 @@ export async function handleChatCompletions({
         let usage
         const emitEvent = (ev) => {
           if (ev.type === "reasoning") {
-            push(sseLine(completionId, model, { reasoning_content: ev.text }))
+            push(sseLine(completionId, served.model, { reasoning_content: ev.text }))
           } else if (ev.type === "text") {
-            push(sseLine(completionId, model, { content: ev.text }))
+            push(sseLine(completionId, served.model, { content: ev.text }))
           } else if (ev.type === "tool_call") {
             push(
-              sseLine(completionId, model, {
+              sseLine(completionId, served.model, {
                 tool_calls: [
                   {
                     index: toolIndex++,
@@ -418,7 +460,7 @@ export async function handleChatCompletions({
           }
         }
         try {
-          push(sseLine(completionId, model, { role: "assistant" }))
+          push(sseLine(completionId, served.model, { role: "assistant" }))
           if (!firstResult.done) {
             emitEvent(firstResult.value)
             for (;;) {
@@ -427,7 +469,7 @@ export async function handleChatCompletions({
               emitEvent(next.value)
             }
           }
-          push(sseLine(completionId, model, {}, toolIndex > 0 ? "tool_calls" : "stop", usage))
+          push(sseLine(completionId, served.model, {}, toolIndex > 0 ? "tool_calls" : "stop", usage))
           push("data: [DONE]\n\n")
         } catch (err) {
           push(
@@ -470,6 +512,8 @@ export async function handleChatCompletions({
       sessions,
       license,
       toolMode,
+      autoFreeFallback,
+      served,
     })) {
       if (ev.type === "text") text += ev.text
       else if (ev.type === "reasoning") reasoning += ev.text
@@ -499,7 +543,7 @@ export async function handleChatCompletions({
         id: completionId,
         object: "chat.completion",
         created: Math.floor(Date.now() / 1000),
-        model,
+        model: served.model,
         choices: [
           {
             index: 0,
